@@ -15,6 +15,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const statusMessage = document.getElementById('statusMessage');
 
   const customModelInput = document.getElementById('customModel');
+  const prioritizeVisibleCheckbox = document.getElementById('prioritizeVisible');
 
   // 1. Charger les réglages enregistrés depuis chrome.storage.local
   try {
@@ -22,12 +23,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       'geminiApiKey',
       'selectedModel',
       'customModelName',
+      'prioritizeVisible',
       'targetLang',
       'characterGlossary'
     ]);
 
     if (data.geminiApiKey) apiKeyInput.value = data.geminiApiKey;
     if (data.customModelName) customModelInput.value = data.customModelName;
+    if (data.prioritizeVisible !== undefined) {
+      prioritizeVisibleCheckbox.checked = Boolean(data.prioritizeVisible);
+    }
     if (data.selectedModel) {
       modelSelect.value = data.selectedModel;
       if (data.selectedModel === 'custom') {
@@ -46,6 +51,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       geminiApiKey: apiKeyInput.value.trim(),
       selectedModel: modelSelect.value,
       customModelName: customModelInput.value.trim(),
+      prioritizeVisible: prioritizeVisibleCheckbox.checked,
       targetLang: targetLangSelect.value,
       characterGlossary: characterGlossaryInput.value.trim()
     });
@@ -63,6 +69,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   apiKeyInput.addEventListener('input', saveSettings);
   customModelInput.addEventListener('input', saveSettings);
+  prioritizeVisibleCheckbox.addEventListener('change', saveSettings);
   targetLangSelect.addEventListener('change', saveSettings);
   characterGlossaryInput.addEventListener('input', saveSettings);
 
@@ -146,6 +153,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         config: {
           apiKey,
           model,
+          prioritizeVisible: prioritizeVisibleCheckbox.checked,
           targetLang,
           glossary
         }

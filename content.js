@@ -46,14 +46,34 @@
     }
 
     const totalElements = elements.length;
+
+    // Filtrer les éléments qui n'ont pas encore été traduits avec succès
+    let pendingElements = elements.filter(el => !el.dataset.novelTranslated);
+    const alreadyTranslatedCount = totalElements - pendingElements.length;
+
+    if (pendingElements.length === 0) {
+      isTranslating = false;
+      updateBanner(`✅ Tous les paragraphes (${totalElements}) sont déjà traduits !`, false, 4000);
+      return;
+    }
+
+    // Si l'option "priorité visible" est activée, réordonner les paragraphes à traduire
+    if (config.prioritizeVisible) {
+      pendingElements = sortElementsByViewportPriority(pendingElements);
+    }
+
+    if (alreadyTranslatedCount > 0) {
+      updateBanner(`Reprise : ${alreadyTranslatedCount}/${totalElements} déjà traduits. Suite en cours...`);
+    }
+
     const CHUNK_SIZE = 15; // Taille optimale de chunk pour respecter le contexte et la vitesse
     const chunks = [];
 
-    for (let i = 0; i < elements.length; i += CHUNK_SIZE) {
-      chunks.push(elements.slice(i, i + CHUNK_SIZE));
+    for (let i = 0; i < pendingElements.length; i += CHUNK_SIZE) {
+      chunks.push(pendingElements.slice(i, i + CHUNK_SIZE));
     }
 
-    let processedCount = 0;
+    let processedCount = alreadyTranslatedCount;
 
     for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
       const currentChunk = chunks[chunkIndex];
@@ -65,7 +85,9 @@
 
       // Met en surbrillance subtile les éléments en cours de traitement
       currentChunk.forEach(el => {
-        el.dataset.originalNovelText = el.innerHTML;
+        if (!el.dataset.originalNovelText) {
+          el.dataset.originalNovelText = el.innerHTML;
+        }
         el.style.transition = 'opacity 0.3s ease';
         el.style.opacity = '0.4';
       });
@@ -88,19 +110,19 @@
 
         const translatedParagraphs = response.translatedParagraphs;
 
-        // Remplacement in-place
+        // Remplacement in-place et marquage comme traduit
         currentChunk.forEach((el, idx) => {
           const translatedText = translatedParagraphs[idx];
           if (translatedText && translatedText.length > 0) {
-            // Conserve la structure textuelle et les retours à la ligne internes
             el.innerText = translatedText;
+            el.dataset.novelTranslated = 'true';
           }
           el.style.opacity = '1';
         });
 
         processedCount += currentChunk.length;
       } catch (err) {
-        // En cas d'erreur sur un lot, rétablir l'opacité
+        // En cas d'erreur sur un lot (ex: quota atteint), rétablir l'opacité
         currentChunk.forEach(el => {
           el.style.opacity = '1';
         });
@@ -168,6 +190,43 @@
     const text = el.innerText.trim();
     // Exclure les paragraphes trop courts (ex: boutons de navigation "Next Chapter") ou vides
     return text.length > 5;
+  }
+
+  /**
+   * Trie les éléments afin de traduire en premier :
+   * 1. Ce qui est actuellement visible dans le viewport
+   * 2. Ce qui est situé juste après (sens de lecture naturel vers le bas)
+   * 3. Ce qui est situé au-dessus (déjà scrollé)
+   */
+  function sortElementsByViewportPriority(elements) {
+    const windowHeight = window.innerHeight || document.documentElement.clientHeight;
+    
+    return [...elements].sort((a, b) => {
+      const rectA = a.getBoundingClientRect();
+      const rectB = b.getBoundingClientRect();
+
+      const isAVisible = rectA.bottom > 0 && rectA.top < windowHeight;
+      const isBVisible = rectB.bottom > 0 && rectB.top < windowHeight;
+
+      // 1. Les éléments visibles passent en premier
+      if (isAVisible && !isBVisible) return -1;
+      if (!isAVisible && isBVisible) return 1;
+
+      // 2. Si les deux sont visibles, préserver l'ordre d'apparition vertical
+      if (isAVisible && isBVisible) {
+        return rectA.top - rectB.top;
+      }
+
+      // 3. Si aucun n'est visible : privilégier ceux qui sont sous le viewport (suite logique de lecture)
+      const isABelow = rectA.top >= windowHeight;
+      const isBBelow = rectB.top >= windowHeight;
+
+      if (isABelow && !isBBelow) return -1;
+      if (!isABelow && isBBelow) return 1;
+
+      // 4. Ordre naturel
+      return rectA.top - rectB.top;
+    });
   }
 
   function isExcluded(el) {
