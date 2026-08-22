@@ -1,6 +1,6 @@
 # 📖 Novel Translator AI (Manifest V3)
 
-Extension de navigateur pour **Google Chrome**, **Brave**, et **Microsoft Edge** conçue pour traduire fidèlement les chapitres de Webnovels, Light Novels et webfictions via l'API **Google Gemini** (`gemini-2.5-flash`, `gemini-1.5-flash`, etc.), en éliminant les erreurs de mégenrage grâce à un glossaire contextuel.
+Extension de navigateur pour **Google Chrome**, **Brave**, et **Microsoft Edge** conçue pour traduire fidèlement les chapitres de Webnovels, Light Novels et webfictions via l'API **Google Gemini** (`gemini-3.6-flash`, `gemini-3.7-flash`, etc.), en éliminant les erreurs de mégenrage grâce à un glossaire contextuel.
 
 ---
 
@@ -29,8 +29,8 @@ novel-traductor/
    - **Chrome / Brave** : `chrome://extensions/` ou `brave://extensions/`
    - **Microsoft Edge** : `edge://extensions/`
 2. **Activez le « Mode développeur »** (interrupteur en haut à droite).
-3. Cliquez sur le bouton **« Charger l'extension non empaquetée »** (ou *Load unpacked*).
-4. Sélectionnez le dossier du projet : `c:\Users\Ulysse\Documents\GitHub\novel-traductor`.
+3. Cliquez sur le bouton **« Charger l'extension non empaquetée »** (ou _Load unpacked_).
+4. Sélectionnez le dossier du code source : `Downloads\novel-traductor`.
 5. L'extension apparaît dans votre barre d'outils ! Épinglez-la pour un accès rapide.
 
 ---
@@ -45,6 +45,6 @@ novel-traductor/
    Tessia: Femme, princesse elfe
    Sylvie: Dragonne / Familière femelle
    ```
-4. Ouvrez un chapitre de novel sur votre site favori (*Wuxiaworld, RoyalRoad, ReadNovelFull, ScribbleHub, etc.*).
+4. Ouvrez un chapitre de novel sur votre site favori.
 5. Cliquez sur **« Traduire la page »**.
 6. Une bannière discrète indique la progression en haut à droite et les paragraphes sont traduits au fur et à mesure sans altérer la mise en page.
