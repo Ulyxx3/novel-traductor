@@ -34,14 +34,19 @@
         <section class="form-group">
           <label for="model">Modèle</label>
           <select id="model">
-            <option value="gemini-3.6-flash" selected>Gemini 3.6 Flash (Recommandé)</option>
-            <option value="gemini-3.7-flash">Gemini 3.7 Flash</option>
-            <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-            <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
+            <!-- Modèles Flash Lite avec quota généreux (500 RPD / 15 RPM) -->
+            <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash Lite (500 req/jour ⭐)</option>
+            <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite (500 req/jour ⭐)</option>
+            <!-- Modèles Flash standards (20 RPD / 5-10 RPM) -->
+            <option value="gemini-3.7-flash">Gemini 3.7 Flash (20 req/jour)</option>
+            <option value="gemini-3.6-flash">Gemini 3.6 Flash (20 req/jour)</option>
+            <option value="gemini-3.5-flash">Gemini 3.5 Flash (20 req/jour)</option>
+            <option value="gemini-3-flash">Gemini 3 Flash (20 req/jour)</option>
+            <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite (20 req/jour)</option>
+            <option value="gemini-2.5-flash">Gemini 2.5 Flash (20 req/jour)</option>
             <option value="custom">Autre (saisie manuelle)...</option>
           </select>
-          <input type="text" id="customModel" class="hidden" placeholder="Ex: gemini-3.6-flash" style="margin-top: 4px;">
+          <input type="text" id="customModel" class="hidden" placeholder="Ex: gemini-3.5-flash-lite" style="margin-top: 4px;">
         </section>
 
         <section class="form-group">

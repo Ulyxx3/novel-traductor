@@ -16,7 +16,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
  * Appelle l'API Google Gemini pour traduire une liste de paragraphes en respectant le glossaire
  */
 async function handleTranslateChunks({ paragraphs, apiKey, model, targetLang, glossary }) {
-  let selectedModel = (model || 'gemini-3.6-flash').trim();
+  let selectedModel = (model || 'gemini-3.5-flash-lite').trim();
   
   // Nettoyer si le préfixe models/ a été saisi manuellement
   if (selectedModel.startsWith('models/')) {

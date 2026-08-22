@@ -31,6 +31,67 @@
   });
 
   /**
+   * Retourne le profil du modèle (Taille optimale de chunk et limite de requêtes/min sécurisée)
+   */
+  function getModelProfile(modelName) {
+    const m = (modelName || '').toLowerCase();
+
+    // Modèles avec 500 RPD / 15 RPM
+    if (m.includes('3.5-flash-lite') || m.includes('3.1-flash-lite')) {
+      return {
+        chunkSize: 20,       // Gros chunks de 20 paragraphes (~1.5k à 2.5k tokens)
+        maxRequestsPerMin: 14 // 14 req/min pour garder une marge de sécurité stricte sous les 15 RPM
+      };
+    }
+
+    // Modèles Flash standards avec 20 RPD / 5 RPM (gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, etc.)
+    if (m.includes('3.7-flash') || m.includes('3.6-flash') || m.includes('3.5-flash') || m.includes('3-flash')) {
+      return {
+        chunkSize: 35,       // Très gros chunks pour rentabiliser le quota journalier très restreint (20 req/jour)
+        maxRequestsPerMin: 4  // 4 req/min sous la limite de 5 RPM
+      };
+    }
+
+    // Autres / Custom par défaut
+    return {
+      chunkSize: 18,
+      maxRequestsPerMin: 8
+    };
+  }
+
+  // Historique des timestamps de requêtes pour le sliding window rate limiting
+  const requestTimestamps = [];
+
+  /**
+   * Attend si le quota RPM (requests per minute) risque d'être dépassé
+   */
+  async function enforceRateLimit(maxRPM) {
+    const ONE_MINUTE = 60 * 1000;
+    while (true) {
+      const now = Date.now();
+      // Nettoyer les requêtes de plus d'une minute
+      while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= ONE_MINUTE) {
+        requestTimestamps.shift();
+      }
+
+      if (requestTimestamps.length < maxRPM) {
+        requestTimestamps.push(now);
+        break;
+      }
+
+      // Calculer le temps d'attente jusqu'à ce que la plus ancienne requête expire
+      const oldestReq = requestTimestamps[0];
+      const waitTimeMs = Math.max(1000, ONE_MINUTE - (now - oldestReq) + 500);
+      
+      const waitSeconds = Math.ceil(waitTimeMs / 1000);
+      for (let s = waitSeconds; s > 0; s--) {
+        updateBanner(`⏳ Limite RPM : pause de sécurité (${s}s avant la prochaine requête)...`);
+        await new Promise(r => setTimeout(r, 1000));
+      }
+    }
+  }
+
+  /**
    * Pipeline principal de traduction de la page
    */
   async function startPageTranslation(config) {
@@ -66,9 +127,12 @@
       updateBanner(`Reprise : ${alreadyTranslatedCount}/${totalElements} déjà traduits. Suite en cours...`);
     }
 
-    const CHUNK_SIZE = 15; // Taille optimale de chunk pour respecter le contexte et la vitesse
-    const chunks = [];
+    // Déterminer la taille de chunk et le rate limit selon le modèle
+    const profile = getModelProfile(config.model);
+    const CHUNK_SIZE = profile.chunkSize;
+    const MAX_RPM = profile.maxRequestsPerMin;
 
+    const chunks = [];
     for (let i = 0; i < pendingElements.length; i += CHUNK_SIZE) {
       chunks.push(pendingElements.slice(i, i + CHUNK_SIZE));
     }
@@ -92,42 +156,66 @@
         el.style.opacity = '0.4';
       });
 
-      try {
-        const response = await chrome.runtime.sendMessage({
-          action: 'TRANSLATE_CHUNKS',
-          payload: {
-            paragraphs: textsToTranslate,
-            apiKey: config.apiKey,
-            model: config.model,
-            targetLang: config.targetLang,
-            glossary: config.glossary
-          }
-        });
+      // Gestion du Rate Limiter préventif
+      await enforceRateLimit(MAX_RPM);
 
-        if (!response || !response.success) {
-          throw new Error(response?.error || 'Erreur inconnue lors de l’appel API.');
+      let success = false;
+      let attempts = 0;
+      const MAX_ATTEMPTS = 3;
+
+      while (!success && attempts < MAX_ATTEMPTS) {
+        attempts++;
+        try {
+          const response = await chrome.runtime.sendMessage({
+            action: 'TRANSLATE_CHUNKS',
+            payload: {
+              paragraphs: textsToTranslate,
+              apiKey: config.apiKey,
+              model: config.model,
+              targetLang: config.targetLang,
+              glossary: config.glossary
+            }
+          });
+
+          if (!response || !response.success) {
+            const errMsg = response?.error || 'Erreur inconnue.';
+            
+            // Si c'est un 429 Too Many Requests / Quota minute, temporiser automatiquement au lieu de planter
+            if (errMsg.includes('429') || errMsg.toLowerCase().includes('quota') || errMsg.toLowerCase().includes('rate limit')) {
+              if (attempts < MAX_ATTEMPTS) {
+                for (let s = 30; s > 0; s--) {
+                  updateBanner(`⏳ Quota minute atteint. Reprise automatique dans ${s}s...`);
+                  await new Promise(r => setTimeout(r, 1000));
+                }
+                continue; // Réessayer ce même lot
+              }
+            }
+            throw new Error(errMsg);
+          }
+
+          const translatedParagraphs = response.translatedParagraphs;
+
+          // Remplacement in-place et marquage comme traduit
+          currentChunk.forEach((el, idx) => {
+            const translatedText = translatedParagraphs[idx];
+            if (translatedText && translatedText.length > 0) {
+              el.innerText = translatedText;
+              el.dataset.novelTranslated = 'true';
+            }
+            el.style.opacity = '1';
+          });
+
+          processedCount += currentChunk.length;
+          success = true;
+        } catch (err) {
+          if (attempts >= MAX_ATTEMPTS) {
+            currentChunk.forEach(el => {
+              el.style.opacity = '1';
+            });
+            isTranslating = false;
+            throw err;
+          }
         }
-
-        const translatedParagraphs = response.translatedParagraphs;
-
-        // Remplacement in-place et marquage comme traduit
-        currentChunk.forEach((el, idx) => {
-          const translatedText = translatedParagraphs[idx];
-          if (translatedText && translatedText.length > 0) {
-            el.innerText = translatedText;
-            el.dataset.novelTranslated = 'true';
-          }
-          el.style.opacity = '1';
-        });
-
-        processedCount += currentChunk.length;
-      } catch (err) {
-        // En cas d'erreur sur un lot (ex: quota atteint), rétablir l'opacité
-        currentChunk.forEach(el => {
-          el.style.opacity = '1';
-        });
-        isTranslating = false;
-        throw err;
       }
     }
 
