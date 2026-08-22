@@ -1,0 +1,246 @@
+/**
+ * Novel Translator AI - content.js
+ * Extrait le texte des chapitres de novels, gère la progression et remplace le texte in-place
+ */
+
+(() => {
+  // Évite la ré-injection multiple
+  if (window.__novelTranslatorInjected) return;
+  window.__novelTranslatorInjected = true;
+
+  let bannerElement = null;
+  let isTranslating = false;
+
+  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === 'START_TRANSLATION') {
+      if (isTranslating) {
+        sendResponse({ success: false, error: 'Une traduction est déjà en cours sur cette page.' });
+        return false;
+      }
+      
+      startPageTranslation(request.config)
+        .then(() => sendResponse({ success: true, message: 'Traduction terminée avec succès !' }))
+        .catch(err => {
+          console.error('[Novel Translator]', err);
+          updateBanner(`❌ Erreur : ${err.message}`, true);
+          sendResponse({ success: false, error: err.message });
+        });
+
+      return true; // Asynchrone
+    }
+  });
+
+  /**
+   * Pipeline principal de traduction de la page
+   */
+  async function startPageTranslation(config) {
+    isTranslating = true;
+    showBanner('Analyse de la page et détection du contenu...');
+
+    const elements = detectNovelContentElements();
+
+    if (!elements || elements.length === 0) {
+      isTranslating = false;
+      removeBanner();
+      throw new Error('Aucun paragraphe ou texte de chapitre pertinent trouvé sur cette page.');
+    }
+
+    const totalElements = elements.length;
+    const CHUNK_SIZE = 15; // Taille optimale de chunk pour respecter le contexte et la vitesse
+    const chunks = [];
+
+    for (let i = 0; i < elements.length; i += CHUNK_SIZE) {
+      chunks.push(elements.slice(i, i + CHUNK_SIZE));
+    }
+
+    let processedCount = 0;
+
+    for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+      const currentChunk = chunks[chunkIndex];
+      const textsToTranslate = currentChunk.map(el => el.innerText.trim());
+
+      updateBanner(
+        `Traduction en cours : ${processedCount}/${totalElements} paragraphes (${Math.round((processedCount / totalElements) * 100)}%)...`
+      );
+
+      // Met en surbrillance subtile les éléments en cours de traitement
+      currentChunk.forEach(el => {
+        el.dataset.originalNovelText = el.innerHTML;
+        el.style.transition = 'opacity 0.3s ease';
+        el.style.opacity = '0.4';
+      });
+
+      try {
+        const response = await chrome.runtime.sendMessage({
+          action: 'TRANSLATE_CHUNKS',
+          payload: {
+            paragraphs: textsToTranslate,
+            apiKey: config.apiKey,
+            model: config.model,
+            targetLang: config.targetLang,
+            glossary: config.glossary
+          }
+        });
+
+        if (!response || !response.success) {
+          throw new Error(response?.error || 'Erreur inconnue lors de l’appel API.');
+        }
+
+        const translatedParagraphs = response.translatedParagraphs;
+
+        // Remplacement in-place
+        currentChunk.forEach((el, idx) => {
+          const translatedText = translatedParagraphs[idx];
+          if (translatedText && translatedText.length > 0) {
+            // Conserve la structure textuelle et les retours à la ligne internes
+            el.innerText = translatedText;
+          }
+          el.style.opacity = '1';
+        });
+
+        processedCount += currentChunk.length;
+      } catch (err) {
+        // En cas d'erreur sur un lot, rétablir l'opacité
+        currentChunk.forEach(el => {
+          el.style.opacity = '1';
+        });
+        isTranslating = false;
+        throw err;
+      }
+    }
+
+    isTranslating = false;
+    updateBanner(`✅ Traduction terminée (${totalElements} paragraphes) !`, false, 4000);
+  }
+
+  /**
+   * Sélecteur intelligent pour cibler le conteneur du novel
+   */
+  function detectNovelContentElements() {
+    // Sélecteurs courants sur les sites de webnovel / webfiction (Wuxiaworld, RoyalRoad, ReadNovelFull, Scribblehub, etc.)
+    const commonSelectors = [
+      '#chapter-content p',
+      '.chapter-content p',
+      '.entry-content p',
+      '.text-content p',
+      '.chapter-inner p',
+      '.reading-content p',
+      '.cha-content p',
+      '.epcontent p',
+      'article p',
+      '.novel-content p',
+      '#novelcontent p',
+      '.post-content p',
+      '.content-area p',
+      'main p'
+    ];
+
+    for (const selector of commonSelectors) {
+      const found = Array.from(document.querySelectorAll(selector))
+        .filter(el => isValidParagraph(el));
+      if (found.length >= 3) {
+        return found;
+      }
+    }
+
+    // Fallback : recherche de tous les <p> significatifs de la page
+    const allP = Array.from(document.querySelectorAll('p'))
+      .filter(el => isValidParagraph(el));
+
+    if (allP.length >= 2) {
+      return allP;
+    }
+
+    // Fallback 2 : divs textuels denses dans un conteneur principal
+    const textDivs = Array.from(document.querySelectorAll('div'))
+      .filter(el => {
+        return el.children.length === 0 && el.innerText.trim().length > 80 && !isExcluded(el);
+      });
+
+    return textDivs;
+  }
+
+  /**
+   * Filtre pour exclure les menus, publicités, footers et scripts
+   */
+  function isValidParagraph(el) {
+    if (!el || isExcluded(el)) return false;
+    const text = el.innerText.trim();
+    // Exclure les paragraphes trop courts (ex: boutons de navigation "Next Chapter") ou vides
+    return text.length > 5;
+  }
+
+  function isExcluded(el) {
+    const parent = el.closest('header, footer, nav, aside, .comments, #comments, .sidebar, .ad, .advertisement, .nav-buttons');
+    if (parent) return true;
+    const style = window.getComputedStyle(el);
+    return style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
+  }
+
+  /**
+   * Bannière d'état flottante discrète en haut à droite
+   */
+  function showBanner(message) {
+    if (!bannerElement) {
+      bannerElement = document.createElement('div');
+      bannerElement.id = 'novel-translator-banner';
+      Object.assign(bannerElement.style, {
+        position: 'fixed',
+        top: '16px',
+        right: '16px',
+        zIndex: '2147483647',
+        backgroundColor: '#1b202c',
+        color: '#f8fafc',
+        padding: '10px 16px',
+        borderRadius: '8px',
+        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(99, 102, 241, 0.4)',
+        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        fontSize: '13px',
+        fontWeight: '500',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        transition: 'all 0.3s ease',
+        pointerEvents: 'none'
+      });
+      document.body.appendChild(bannerElement);
+    }
+    bannerElement.textContent = message;
+    bannerElement.style.opacity = '1';
+    bannerElement.style.transform = 'translateY(0)';
+  }
+
+  function updateBanner(message, isError = false, autoDismissDelay = null) {
+    if (!bannerElement) showBanner(message);
+    bannerElement.textContent = message;
+
+    if (isError) {
+      bannerElement.style.backgroundColor = '#7f1d1d';
+      bannerElement.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px #ef4444';
+      bannerElement.style.color = '#fecaca';
+    } else {
+      bannerElement.style.backgroundColor = '#1b202c';
+      bannerElement.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(99, 102, 241, 0.4)';
+      bannerElement.style.color = '#f8fafc';
+    }
+
+    if (autoDismissDelay) {
+      setTimeout(() => {
+        removeBanner();
+      }, autoDismissDelay);
+    }
+  }
+
+  function removeBanner() {
+    if (bannerElement) {
+      bannerElement.style.opacity = '0';
+      bannerElement.style.transform = 'translateY(-10px)';
+      setTimeout(() => {
+        if (bannerElement && bannerElement.parentNode) {
+          bannerElement.parentNode.removeChild(bannerElement);
+          bannerElement = null;
+        }
+      }, 300);
+    }
+  }
+})();
