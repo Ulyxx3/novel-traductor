@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const Compat = require('../shared/compat.js');
 const Models = require('../shared/models.js');
 const Text = require('../shared/text-utils.js');
+const Presets = require('../shared/presets.js');
 
 describe('Compat helpers', () => {
   it('detects restricted URLs properly', () => {
@@ -148,5 +149,59 @@ describe('Text utilities', () => {
     assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
     assert.ok(html.includes('&lt;b&gt;gras&lt;/b&gt;'));
     assert.ok(!html.includes('<script>alert(1)</script>'));
+  });
+
+  it('merges glossary entries without duplicating keys or legend and preserves user edits', () => {
+    const existing = `${Presets.GLOSSARY_LEGEND}\nArthur: H, note perso\nTessia: F, elfe`;
+    const addition = `${Presets.GLOSSARY_LEGEND}\narthur: H, autre description\nSylvie: F, dragonne`;
+    const merged = Text.mergeGlossaryEntries(existing, addition);
+    const lines = merged.split('\n');
+
+    assert.equal(lines.length, 4);
+    assert.equal(lines[0], Presets.GLOSSARY_LEGEND);
+    assert.equal(lines[1], 'Arthur: H, note perso');
+    assert.equal(lines[2], 'Tessia: F, elfe');
+    assert.equal(lines[3], 'Sylvie: F, dragonne');
+    assert.equal(Text.countGlossaryEntries(merged), 3);
+  });
+});
+
+describe('Glossary presets', () => {
+  it('validates structure, uniqueness of character keys, and tricky genders', () => {
+    assert.ok(Array.isArray(Presets.PRESETS));
+    assert.ok(Presets.PRESETS.length >= 9);
+
+    for (const preset of Presets.PRESETS) {
+      assert.ok(preset.id);
+      assert.ok(preset.title);
+      assert.ok(preset.shortTitle);
+      assert.ok(preset.entries && preset.entries.length > 0);
+
+      const lines = preset.entries.split('\n');
+      const seen = new Set();
+      for (const line of lines) {
+        const key = line.split(':')[0].trim().toLowerCase();
+        assert.ok(key.length > 0, `Empty key in preset ${preset.id}`);
+        assert.equal(seen.has(key), false, `Duplicate key "${key}" in preset ${preset.id}`);
+        seen.add(key);
+      }
+    }
+
+    const tensura = Presets.getPresetById('tensura');
+    assert.ok(tensura);
+    assert.ok(Text.countGlossaryEntries(tensura.entries) >= 110);
+    assert.match(tensura.entries, /Rimuru Tempest \/ Limule: N\/H/);
+    assert.match(tensura.entries, /Ciel \/ Raphael \/ Grand Sage: F/);
+    assert.match(tensura.entries, /Testarossa \/ Blanc: F/);
+    assert.match(tensura.entries, /Guy Crimson \/ Gii \/ Rouge: H/);
+
+    const overlord = Presets.getPresetById('overlord');
+    assert.match(overlord.entries, /Mare Bello Fiore: H/);
+
+    const rezero = Presets.getPresetById('rezero');
+    assert.match(rezero.entries, /Felix Argyle \/ Ferris: H/);
+
+    const mushoku = Presets.getPresetById('mushoku');
+    assert.match(mushoku.entries, /Sylphiette \/ Fitz: F/);
   });
 });

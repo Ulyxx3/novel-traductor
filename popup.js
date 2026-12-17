@@ -16,7 +16,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   } = globalThis.NTCompat;
 
   const { MODELS, MODEL_GROUPS, getModelProfile } = globalThis.NTModels;
-  const { normalizeUrl, sanitizeFilename, buildExportContent } = globalThis.NTText;
+  const {
+    normalizeUrl,
+    sanitizeFilename,
+    buildExportContent,
+    estimateTokens,
+    cleanGlossary,
+    mergeGlossaryEntries,
+    countGlossaryEntries
+  } = globalThis.NTText;
+  const { GLOSSARY_LEGEND, PRESETS, getPresetById } = globalThis.NTPresets;
   const {
     getSettings,
     saveSettings,
@@ -38,6 +47,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const saveSiteCheckbox = document.getElementById('saveSite');
   const saveSiteLabel = document.getElementById('saveSiteLabel');
   const currentHostSpan = document.getElementById('currentHost');
+  const glossaryPresetSelect = document.getElementById('glossaryPreset');
+  const addPresetBtn = document.getElementById('addPresetBtn');
+  const replacePresetBtn = document.getElementById('replacePresetBtn');
+  const clearGlossaryBtn = document.getElementById('clearGlossaryBtn');
+  const glossaryTokenBadge = document.getElementById('glossaryTokenBadge');
   const characterGlossaryInput = document.getElementById('characterGlossary');
 
   const translateBtn = document.getElementById('translateBtn');
@@ -84,6 +98,33 @@ document.addEventListener('DOMContentLoaded', async () => {
     customOption.value = 'custom';
     customOption.textContent = 'Autre (saisie manuelle)...';
     modelSelect.appendChild(customOption);
+  }
+
+  function populatePresetsSelect() {
+    for (const preset of PRESETS) {
+      const option = document.createElement('option');
+      option.value = preset.id;
+      option.textContent = `${preset.shortTitle} (${countGlossaryEntries(preset.entries)} pers.)`;
+      glossaryPresetSelect.appendChild(option);
+    }
+  }
+
+  function updateGlossaryTokenBadge() {
+    const tokens = estimateTokens(cleanGlossary(characterGlossaryInput.value));
+    glossaryTokenBadge.textContent = `${formatNumber(tokens)} tok.`;
+
+    const selectedId = modelSelect.value === 'custom'
+      ? customModelInput.value.trim()
+      : modelSelect.value;
+    const activeProfile = getModelProfile(selectedId);
+
+    if (tokens > 1000 && activeProfile.tpm <= 20000) {
+      glossaryTokenBadge.classList.add('warn');
+      glossaryTokenBadge.title = 'Attention : glossaire volumineux pour Gemma 4 (16K TPM).';
+    } else {
+      glossaryTokenBadge.classList.remove('warn');
+      glossaryTokenBadge.title = 'Tokens estimés envoyés dans le prompt système.';
+    }
   }
 
   function renderTokenStats(stats) {
@@ -160,6 +201,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Initialisation
   populateModelsSelect();
+  populatePresetsSelect();
 
   try {
     const [settings, lastStats, tabs, apiGranted] = await Promise.all([
@@ -186,6 +228,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     renderTokenStats(lastStats);
+    updateGlossaryTokenBadge();
 
     activeTab = tabs && tabs[0] ? tabs[0] : null;
     if (!activeTab || isRestrictedUrl(activeTab.url)) {
@@ -222,15 +265,62 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       customModelInput.classList.add('hidden');
     }
+    updateGlossaryTokenBadge();
     persistCurrentSettings();
   });
 
   apiKeyInput.addEventListener('input', persistCurrentSettings);
-  customModelInput.addEventListener('input', persistCurrentSettings);
+  customModelInput.addEventListener('input', () => {
+    updateGlossaryTokenBadge();
+    persistCurrentSettings();
+  });
   prioritizeVisibleCheckbox.addEventListener('change', persistCurrentSettings);
   autoFallbackCheckbox.addEventListener('change', persistCurrentSettings);
   targetLangSelect.addEventListener('change', persistCurrentSettings);
-  characterGlossaryInput.addEventListener('input', persistCurrentSettings);
+  characterGlossaryInput.addEventListener('input', () => {
+    updateGlossaryTokenBadge();
+    persistCurrentSettings();
+  });
+
+  addPresetBtn.addEventListener('click', () => {
+    const preset = getPresetById(glossaryPresetSelect.value);
+    if (!preset) return;
+
+    const beforeCount = countGlossaryEntries(characterGlossaryInput.value);
+    const merged = mergeGlossaryEntries(
+      characterGlossaryInput.value,
+      `${GLOSSARY_LEGEND}\n${preset.entries}`
+    );
+    const afterCount = countGlossaryEntries(merged);
+    const addedCount = Math.max(0, afterCount - beforeCount);
+
+    characterGlossaryInput.value = merged;
+    updateGlossaryTokenBadge();
+    persistCurrentSettings();
+    glossaryPresetSelect.value = '';
+    showStatus(`+${addedCount} personnage(s) de ${preset.shortTitle} ajouté(s).`, 'success');
+  });
+
+  replacePresetBtn.addEventListener('click', () => {
+    const preset = getPresetById(glossaryPresetSelect.value);
+    if (!preset) return;
+
+    characterGlossaryInput.value = `${GLOSSARY_LEGEND}\n${preset.entries}`;
+    updateGlossaryTokenBadge();
+    persistCurrentSettings();
+    glossaryPresetSelect.value = '';
+    showStatus(`Glossaire remplacé par ${preset.shortTitle} (${countGlossaryEntries(preset.entries)} pers.).`, 'success');
+  });
+
+  clearGlossaryBtn.addEventListener('click', () => {
+    if (!characterGlossaryInput.value.trim()) return;
+    if (!confirm('Vider tout le glossaire actuel ?')) return;
+
+    characterGlossaryInput.value = '';
+    updateGlossaryTokenBadge();
+    persistCurrentSettings();
+    showStatus('Glossaire vidé.', 'info');
+  });
 
   toggleApiKeyBtn.addEventListener('click', () => {
     const isPassword = apiKeyInput.type === 'password';
@@ -362,6 +452,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         showStatus(response.message || 'Traduction terminée !', 'success');
         const lastStats = await getLastTranslationStats();
         renderTokenStats(lastStats);
+    updateGlossaryTokenBadge();
         await refreshPageState();
       } else {
         throw new Error(response?.error || 'Échec de la traduction.');

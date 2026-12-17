@@ -7,6 +7,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const { ext, formatBytes, formatNumber } = globalThis.NTCompat;
   const { MODELS, getModelProfile } = globalThis.NTModels;
   const {
+    estimateTokens,
+    mergeGlossaryEntries,
+    countGlossaryEntries
+  } = globalThis.NTText;
+  const { GLOSSARY_LEGEND, PRESETS } = globalThis.NTPresets;
+  const {
+    getSettings,
+    saveSettings,
     getSavedSites,
     setSiteSaved,
     getCacheIndex,
@@ -23,6 +31,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const totalSizeEl = document.getElementById('totalSize');
   const sitesListEl = document.getElementById('sitesList');
   const clearAllCacheBtn = document.getElementById('clearAllCacheBtn');
+  const presetsListEl = document.getElementById('presetsList');
   const usageTableBody = document.getElementById('usageTableBody');
   const resetUsageBtn = document.getElementById('resetUsageBtn');
 
@@ -214,6 +223,86 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function renderPresetsSection() {
+    presetsListEl.innerHTML = '';
+
+    for (const preset of PRESETS) {
+      const charCount = countGlossaryEntries(preset.entries);
+      const tokenEst = estimateTokens(`${GLOSSARY_LEGEND}\n${preset.entries}`);
+
+      const card = document.createElement('div');
+      card.className = 'site-card';
+
+      const row = document.createElement('div');
+      row.className = 'site-row';
+
+      const info = document.createElement('div');
+      const titleEl = document.createElement('div');
+      titleEl.className = 'site-host';
+      titleEl.textContent = preset.title;
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'site-meta';
+      metaEl.textContent = `${formatNumber(charCount)} personnages · ~${formatNumber(tokenEst)} tokens`;
+
+      info.appendChild(titleEl);
+      info.appendChild(metaEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'site-actions';
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'btn btn-secondary btn-small';
+      addBtn.textContent = '+ Ajouter au glossaire';
+      addBtn.addEventListener('click', async () => {
+        const settings = await getSettings();
+        const beforeCount = countGlossaryEntries(settings.characterGlossary);
+        const merged = mergeGlossaryEntries(
+          settings.characterGlossary,
+          `${GLOSSARY_LEGEND}\n${preset.entries}`
+        );
+        const afterCount = countGlossaryEntries(merged);
+        const added = Math.max(0, afterCount - beforeCount);
+        await saveSettings({ characterGlossary: merged });
+        showBanner(`+${added} personnage(s) de « ${preset.shortTitle} » ajouté(s) au glossaire.`, 'success');
+      });
+
+      const replaceBtn = document.createElement('button');
+      replaceBtn.type = 'button';
+      replaceBtn.className = 'btn btn-danger btn-small';
+      replaceBtn.textContent = 'Remplacer';
+      replaceBtn.addEventListener('click', async () => {
+        if (!confirm(`Remplacer tout votre glossaire actuel par « ${preset.shortTitle} » ?`)) {
+          return;
+        }
+        await saveSettings({ characterGlossary: `${GLOSSARY_LEGEND}\n${preset.entries}` });
+        showBanner(`Glossaire remplacé par « ${preset.shortTitle} » (${charCount} personnages).`, 'success');
+      });
+
+      actions.appendChild(addBtn);
+      actions.appendChild(replaceBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      card.appendChild(row);
+
+      const details = document.createElement('details');
+      details.className = 'chapters-details';
+
+      const summary = document.createElement('summary');
+      summary.textContent = `Aperçu de la liste (${charCount} personnages)`;
+      details.appendChild(summary);
+
+      const pre = document.createElement('pre');
+      pre.className = 'preset-preview';
+      pre.textContent = preset.entries;
+      details.appendChild(pre);
+
+      card.appendChild(details);
+      presetsListEl.appendChild(card);
+    }
+  }
+
   async function renderUsageSection() {
     const today = await getTodayUsage();
     usageTableBody.innerHTML = '';
@@ -296,5 +385,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     await renderUsageSection();
   });
 
+  renderPresetsSection();
   await Promise.all([renderCacheSection(), renderUsageSection()]);
 });

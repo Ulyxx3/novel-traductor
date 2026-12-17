@@ -337,6 +337,41 @@ textarea {
   color: #fca5a5;
 }
 
+/* Glossary presets */
+.glossary-label-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.glossary-tokens {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.glossary-tokens.warn {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.preset-bar {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 5px;
+  align-items: center;
+}
+
+.preset-bar select {
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
+.btn-compact {
+  padding: 5px 7px;
+  font-size: 11px;
+}
+
 /* Token stats */
 .token-stats {
   font-size: 11px;

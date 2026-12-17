@@ -60,6 +60,50 @@
       .join('\n');
   }
 
+  function getGlossaryEntryKey(line) {
+    const colonIdx = line.indexOf(':');
+    const head = colonIdx >= 0 ? line.slice(0, colonIdx) : line;
+    return head.trim().toLowerCase();
+  }
+
+  function mergeGlossaryEntries(existing, addition) {
+    const existingLines = cleanGlossary(existing).split('\n').filter(Boolean);
+    const additionLines = cleanGlossary(addition).split('\n').filter(Boolean);
+
+    const seenKeys = new Set();
+    const merged = [];
+
+    for (const line of existingLines) {
+      const key = getGlossaryEntryKey(line);
+      if (key) seenKeys.add(key);
+      merged.push(line);
+    }
+
+    for (const line of additionLines) {
+      const key = getGlossaryEntryKey(line);
+      if (!key) continue;
+      if (key === 'légende' && seenKeys.has('légende')) continue;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        merged.push(line);
+      }
+    }
+
+    return merged.join('\n');
+  }
+
+  function countGlossaryEntries(glossary) {
+    const cleaned = cleanGlossary(glossary);
+    if (!cleaned) return 0;
+    return cleaned
+      .split('\n')
+      .filter(line => {
+        const lower = line.toLowerCase();
+        return !lower.startsWith('légende:') && !lower.startsWith('#');
+      })
+      .length;
+  }
+
   function buildSystemInstruction(targetLang, glossary) {
     const cleaned = cleanGlossary(glossary);
     const glossaryBlock = cleaned ? `\nGlossary (mandatory):\n${cleaned}` : '';
@@ -261,6 +305,8 @@ ${paragraphsHtml}
     isTranslatable,
     estimateTokens,
     cleanGlossary,
+    mergeGlossaryEntries,
+    countGlossaryEntries,
     buildSystemInstruction,
     formatIndexedInput,
     deduplicateTexts,

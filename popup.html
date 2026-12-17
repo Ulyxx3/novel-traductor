@@ -72,9 +72,20 @@
       <!-- Glossaire Contextuel de Personnages -->
       <section class="form-group">
         <label for="characterGlossary">
-          <span>Glossaire & Genre des personnages</span>
-          <span class="tooltip-icon" title="Crucial pour éviter le mégenrage : listez les personnages, leur genre et relations.">ℹ️</span>
+          <span>Glossaire &amp; Genre des personnages</span>
+          <span class="glossary-label-right">
+            <span id="glossaryTokenBadge" class="glossary-tokens">0 tok.</span>
+            <span class="tooltip-icon" title="Crucial pour éviter le mégenrage : listez les personnages, leur genre et relations.">ℹ️</span>
+          </span>
         </label>
+        <div class="preset-bar">
+          <select id="glossaryPreset" aria-label="Glossaire prédéfini">
+            <option value="">Importer un novel…</option>
+          </select>
+          <button type="button" id="addPresetBtn" class="btn-secondary btn-compact" title="Ajouter les personnages sans écraser les vôtres">+ Ajouter</button>
+          <button type="button" id="replacePresetBtn" class="btn-secondary btn-compact" title="Remplacer tout le glossaire">Remplacer</button>
+          <button type="button" id="clearGlossaryBtn" class="btn-secondary btn-compact btn-danger-outline" title="Vider le glossaire">✕</button>
+        </div>
         <textarea 
           id="characterGlossary" 
           rows="3" 
@@ -115,6 +126,7 @@
   <script src="shared/models.js"></script>
   <script src="shared/text-utils.js"></script>
   <script src="shared/storage.js"></script>
+  <script src="shared/presets.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
