@@ -42,6 +42,7 @@
       startPageTranslation(request.config)
         .then(result => sendResponse({ success: true, ...result }))
         .catch(err => {
+          isTranslating = false;
           console.error('[Novel Translator]', err);
           updateBanner(`❌ Erreur : ${err.message}`, true);
           sendResponse({ success: false, error: err.message });
@@ -299,8 +300,8 @@
 
       const chunkElements = [];
       for (const item of currentChunk) {
-        const groupEls = groups.get(item.hash) || [];
-        for (const el of groupEls) {
+        const groupItems = groups.get(item.hash) || [];
+        for (const { el } of groupItems) {
           if (el.dataset.originalNovelHtml === undefined) {
             el.dataset.originalNovelHtml = el.innerHTML;
           }
@@ -357,20 +358,20 @@
 
       currentChunk.forEach((item, idx) => {
         const translatedText = translatedParagraphs[idx];
-        const groupEls = groups.get(item.hash) || [];
+        const groupItems = groups.get(item.hash) || [];
 
         if (translatedText && translatedText.length > 0) {
-          for (const el of groupEls) {
+          for (const { el } of groupItems) {
             applyTranslationToElement(el, translatedText);
             el.style.opacity = '1';
           }
           newCacheEntries[item.hash] = translatedText;
         } else {
-          for (const el of groupEls) {
+          for (const { el } of groupItems) {
             el.style.opacity = '1';
           }
         }
-        processedCount += groupEls.length;
+        processedCount += groupItems.length;
       });
 
       if (siteSaved && origin && Object.keys(newCacheEntries).length > 0) {
