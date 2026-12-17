@@ -54,8 +54,11 @@ body {
   gap: 12px;
 }
 
-.logo-icon {
-  font-size: 28px;
+.logo-icon-img {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
 }
 
 h1 {

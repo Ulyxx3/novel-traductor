@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+    <linearGradient id="starGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef9c3"/>
+      <stop offset="100%" stop-color="#fde047"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Fond carré arrondi dégradé indigo -> violet -->
+  <rect x="4" y="4" width="120" height="120" rx="28" ry="28" fill="url(#bgGrad)"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" ry="28" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
+
+  <!-- Livre ouvert blanc, épais et lisible même en 16x16 -->
+  <!-- Page gauche -->
+  <path d="M 61 54 C 49 48 34 48 22 52 C 20 52.7 19 54.4 19 56.4 L 19 95 C 19 97.4 21.3 99.1 23.6 98.4 C 35 95 49 95 61 100 Z"
+        fill="#ffffff" fill-opacity="0.96"/>
+  <!-- Page droite -->
+  <path d="M 67 54 C 79 48 94 48 106 52 C 108 52.7 109 54.4 109 56.4 L 109 95 C 109 97.4 106.7 99.1 104.4 98.4 C 93 95 79 95 67 100 Z"
+        fill="#ffffff" fill-opacity="0.88"/>
+
+  <!-- Lignes minimalistes sur les pages -->
+  <path d="M 30 65 C 38 63 46 63.5 53 66" fill="none" stroke="#6366f1" stroke-width="4" stroke-linecap="round" stroke-opacity="0.55"/>
+  <path d="M 30 77 C 38 75 46 75.5 53 78" fill="none" stroke="#6366f1" stroke-width="4" stroke-linecap="round" stroke-opacity="0.4"/>
+
+  <path d="M 98 65 C 90 63 82 63.5 75 66" fill="none" stroke="#9333ea" stroke-width="4" stroke-linecap="round" stroke-opacity="0.55"/>
+  <path d="M 98 77 C 90 75 82 75.5 75 78" fill="none" stroke="#9333ea" stroke-width="4" stroke-linecap="round" stroke-opacity="0.4"/>
+
+  <!-- Étoile IA 4 branches flottant au-dessus de la reliure -->
+  <path d="M 64 16 L 69 30 L 83 35 L 69 40 L 64 54 L 59 40 L 45 35 L 59 30 Z"
+        fill="url(#starGrad)"/>
+</svg>
