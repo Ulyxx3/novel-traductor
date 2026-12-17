@@ -1,0 +1,22 @@
+{
+  "background": {
+    "scripts": [
+      "shared/compat.js",
+      "shared/models.js",
+      "shared/text-utils.js",
+      "shared/storage.js",
+      "background.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "novel-translator-ai@ulyx.dev",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
+}

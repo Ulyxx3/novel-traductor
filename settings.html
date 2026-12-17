@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Options — Novel Translator AI</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <div class="container">
+    <header class="page-header">
+      <div class="brand">
+        <span class="logo-icon">📖</span>
+        <div>
+          <h1>Novel Translator AI <span class="badge">Options</span></h1>
+          <p class="subtitle">Gestion des sites sauvegardés, du cache local et des quotas Gemini / Gemma</p>
+        </div>
+      </div>
+    </header>
+
+    <div id="bannerMsg" class="banner-msg hidden"></div>
+
+    <!-- Section 1 : Sites sauvegardés & Cache -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Sites sauvegardés &amp; Cache local</h2>
+          <p class="panel-desc">Activez la sauvegarde automatique par domaine et gérez les chapitres enregistrés localement.</p>
+        </div>
+        <button type="button" id="clearAllCacheBtn" class="btn btn-danger">Vider tout le cache</button>
+      </div>
+
+      <div class="summary-pills">
+        <div class="pill">
+          <span class="pill-label">Sites</span>
+          <strong id="totalSites">0</strong>
+        </div>
+        <div class="pill">
+          <span class="pill-label">Chapitres en cache</span>
+          <strong id="totalChapters">0</strong>
+        </div>
+        <div class="pill">
+          <span class="pill-label">Espace utilisé</span>
+          <strong id="totalSize">0 o</strong>
+        </div>
+      </div>
+
+      <div id="sitesList" class="sites-list"></div>
+    </section>
+
+    <!-- Section 2 : Quotas & Tokens -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Quotas &amp; Tokens du jour (UTC)</h2>
+          <p class="panel-desc">Suivi local estimatif par modèle. Les quotas réels côté Google AI Studio se réinitialisent chaque jour.</p>
+        </div>
+        <button type="button" id="resetUsageBtn" class="btn btn-secondary">Réinitialiser les compteurs</button>
+      </div>
+
+      <div class="table-wrapper">
+        <table class="usage-table">
+          <thead>
+            <tr>
+              <th>Modèle</th>
+              <th>Requêtes / RPD</th>
+              <th>Entrée</th>
+              <th>Sortie</th>
+              <th>Réflexion</th>
+              <th>Statut</th>
+            </tr>
+          </thead>
+          <tbody id="usageTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="shared/compat.js"></script>
+  <script src="shared/models.js"></script>
+  <script src="shared/text-utils.js"></script>
+  <script src="shared/storage.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

@@ -1,86 +1,114 @@
 /**
  * Novel Translator AI - popup.js
- * Gère la configuration, le stockage local et le déclenchement de la traduction
+ * Configuration, sélection des modèles, permissions Firefox/Chrome, sauvegarde par site et export
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
+  const {
+    ext,
+    API_ORIGIN_PATTERN,
+    CONTENT_SCRIPT_FILES,
+    isRestrictedUrl,
+    getOrigin,
+    getOriginPattern,
+    getHostname,
+    formatNumber
+  } = globalThis.NTCompat;
+
+  const { MODELS, MODEL_GROUPS, getModelProfile } = globalThis.NTModels;
+  const { normalizeUrl, sanitizeFilename, buildExportContent } = globalThis.NTText;
+  const {
+    getSettings,
+    saveSettings,
+    isSiteSaved,
+    setSiteSaved,
+    getCacheIndex,
+    deletePageCache,
+    getLastTranslationStats
+  } = globalThis.NTStorage;
+
+  const openSettingsBtn = document.getElementById('openSettings');
   const apiKeyInput = document.getElementById('apiKey');
   const toggleApiKeyBtn = document.getElementById('toggleApiKey');
   const modelSelect = document.getElementById('model');
+  const customModelInput = document.getElementById('customModel');
   const targetLangSelect = document.getElementById('targetLang');
+  const prioritizeVisibleCheckbox = document.getElementById('prioritizeVisible');
+  const autoFallbackCheckbox = document.getElementById('autoFallback');
+  const saveSiteCheckbox = document.getElementById('saveSite');
+  const saveSiteLabel = document.getElementById('saveSiteLabel');
+  const currentHostSpan = document.getElementById('currentHost');
   const characterGlossaryInput = document.getElementById('characterGlossary');
+
   const translateBtn = document.getElementById('translateBtn');
   const btnText = translateBtn.querySelector('.btn-text');
   const btnSpinner = translateBtn.querySelector('.btn-spinner');
+
+  const pageActionsDiv = document.getElementById('pageActions');
+  const toggleOriginalBtn = document.getElementById('toggleOriginalBtn');
+  const retranslateBtn = document.getElementById('retranslateBtn');
+  const exportTxtBtn = document.getElementById('exportTxtBtn');
+  const exportHtmlBtn = document.getElementById('exportHtmlBtn');
+  const clearPageCacheBtn = document.getElementById('clearPageCacheBtn');
+
+  const tokenStatsDiv = document.getElementById('tokenStats');
   const statusMessage = document.getElementById('statusMessage');
 
-  const customModelInput = document.getElementById('customModel');
-  const prioritizeVisibleCheckbox = document.getElementById('prioritizeVisible');
+  let activeTab = null;
+  let currentOrigin = null;
+  let currentOriginPattern = null;
+  let hasApiPermission = false;
 
-  // 1. Charger les réglages enregistrés depuis chrome.storage.local
-  try {
-    const data = await chrome.storage.local.get([
-      'geminiApiKey',
-      'selectedModel',
-      'customModelName',
-      'prioritizeVisible',
-      'targetLang',
-      'characterGlossary'
-    ]);
+  function populateModelsSelect() {
+    modelSelect.innerHTML = '';
+    const groupOrder = ['lite', 'quality', 'open', 'legacy'];
 
-    if (data.geminiApiKey) apiKeyInput.value = data.geminiApiKey;
-    if (data.customModelName) customModelInput.value = data.customModelName;
-    if (data.prioritizeVisible !== undefined) {
-      prioritizeVisibleCheckbox.checked = Boolean(data.prioritizeVisible);
-    }
-    if (data.selectedModel) {
-      modelSelect.value = data.selectedModel;
-      if (data.selectedModel === 'custom') {
-        customModelInput.classList.remove('hidden');
+    for (const groupKey of groupOrder) {
+      const groupModels = MODELS.filter(m => m.group === groupKey);
+      if (groupModels.length === 0) continue;
+
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = MODEL_GROUPS[groupKey] || groupKey;
+
+      for (const m of groupModels) {
+        const option = document.createElement('option');
+        option.value = m.id;
+        option.textContent = `${m.label} (${m.badge})`;
+        optgroup.appendChild(option);
       }
+
+      modelSelect.appendChild(optgroup);
     }
-    if (data.targetLang) targetLangSelect.value = data.targetLang;
-    if (data.characterGlossary) characterGlossaryInput.value = data.characterGlossary;
-  } catch (err) {
-    console.error('Erreur lors du chargement des réglages :', err);
+
+    const customOption = document.createElement('option');
+    customOption.value = 'custom';
+    customOption.textContent = 'Autre (saisie manuelle)...';
+    modelSelect.appendChild(customOption);
   }
 
-  // 2. Sauvegarde automatique à la saisie / changement
-  const saveSettings = () => {
-    chrome.storage.local.set({
-      geminiApiKey: apiKeyInput.value.trim(),
-      selectedModel: modelSelect.value,
-      customModelName: customModelInput.value.trim(),
-      prioritizeVisible: prioritizeVisibleCheckbox.checked,
-      targetLang: targetLangSelect.value,
-      characterGlossary: characterGlossaryInput.value.trim()
-    });
-  };
-
-  modelSelect.addEventListener('change', () => {
-    if (modelSelect.value === 'custom') {
-      customModelInput.classList.remove('hidden');
-      customModelInput.focus();
-    } else {
-      customModelInput.classList.add('hidden');
+  function renderTokenStats(stats) {
+    if (!stats) {
+      tokenStatsDiv.classList.add('hidden');
+      return;
     }
-    saveSettings();
-  });
 
-  apiKeyInput.addEventListener('input', saveSettings);
-  customModelInput.addEventListener('input', saveSettings);
-  prioritizeVisibleCheckbox.addEventListener('change', saveSettings);
-  targetLangSelect.addEventListener('change', saveSettings);
-  characterGlossaryInput.addEventListener('input', saveSettings);
+    const profile = getModelProfile(stats.model);
+    const parts = [
+      `${formatNumber(stats.promptTokens)} in`,
+      `${formatNumber(stats.outputTokens)} out`
+    ];
+    if (stats.thinkingTokens > 0) {
+      parts.push(`${formatNumber(stats.thinkingTokens)} réf.`);
+    }
+    if (stats.cachedCount > 0) {
+      parts.push(`${stats.cachedCount} cache`);
+    }
+    parts.push(profile.label);
 
-  // 3. Basculer la visibilité de la clé API
-  toggleApiKeyBtn.addEventListener('click', () => {
-    const isPassword = apiKeyInput.type === 'password';
-    apiKeyInput.type = isPassword ? 'text' : 'password';
-    toggleApiKeyBtn.textContent = isPassword ? '🙈' : '👁️';
-  });
+    tokenStatsDiv.textContent = parts.join(' · ');
+    tokenStatsDiv.classList.remove('hidden');
+  }
 
-  // 4. Gestion des messages de statut
   function showStatus(text, type = 'info') {
     statusMessage.textContent = text;
     statusMessage.className = `status-msg ${type}`;
@@ -93,6 +121,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function setLoading(loading) {
     translateBtn.disabled = loading;
+    retranslateBtn.disabled = loading;
     if (loading) {
       btnText.textContent = 'Traduction en cours...';
       btnSpinner.classList.remove('hidden');
@@ -102,9 +131,170 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // 5. Clic sur "Traduire la page"
-  translateBtn.addEventListener('click', async () => {
+  async function refreshPageState() {
+    if (!activeTab || !activeTab.id || isRestrictedUrl(activeTab.url)) {
+      pageActionsDiv.classList.add('hidden');
+      return;
+    }
+
+    let state = null;
+    try {
+      state = await ext.tabs.sendMessage(activeTab.id, { action: 'GET_PAGE_STATE' });
+    } catch (_) {
+      state = null;
+    }
+
+    const index = await getCacheIndex();
+    const hasCache = Boolean(index[normalizeUrl(activeTab.url)]) || Boolean(state?.hasCache);
+    const translatedCount = state?.translatedCount || 0;
+
+    if (translatedCount > 0 || hasCache) {
+      pageActionsDiv.classList.remove('hidden');
+      toggleOriginalBtn.disabled = translatedCount === 0;
+      toggleOriginalBtn.textContent = state?.showingOriginal ? 'Traduit' : 'Original';
+      clearPageCacheBtn.disabled = !hasCache;
+    } else {
+      pageActionsDiv.classList.add('hidden');
+    }
+  }
+
+  // Initialisation
+  populateModelsSelect();
+
+  try {
+    const [settings, lastStats, tabs, apiGranted] = await Promise.all([
+      getSettings(),
+      getLastTranslationStats(),
+      ext.tabs.query({ active: true, currentWindow: true }),
+      ext.permissions.contains({ origins: [API_ORIGIN_PATTERN] }).catch(() => false)
+    ]);
+
+    hasApiPermission = Boolean(apiGranted);
+
+    apiKeyInput.value = settings.geminiApiKey || '';
+    customModelInput.value = settings.customModelName || '';
+    prioritizeVisibleCheckbox.checked = Boolean(settings.prioritizeVisible);
+    autoFallbackCheckbox.checked = Boolean(settings.autoFallback);
+    targetLangSelect.value = settings.targetLang || 'Français';
+    characterGlossaryInput.value = settings.characterGlossary || '';
+
+    if (settings.selectedModel) {
+      modelSelect.value = settings.selectedModel;
+      if (settings.selectedModel === 'custom') {
+        customModelInput.classList.remove('hidden');
+      }
+    }
+
+    renderTokenStats(lastStats);
+
+    activeTab = tabs && tabs[0] ? tabs[0] : null;
+    if (!activeTab || isRestrictedUrl(activeTab.url)) {
+      currentHostSpan.textContent = 'page non supportée';
+      saveSiteCheckbox.disabled = true;
+      saveSiteLabel.classList.add('disabled');
+    } else {
+      currentOrigin = getOrigin(activeTab.url);
+      currentOriginPattern = getOriginPattern(activeTab.url);
+      currentHostSpan.textContent = getHostname(activeTab.url) || 'ce site';
+      saveSiteCheckbox.checked = await isSiteSaved(currentOrigin);
+      await refreshPageState();
+    }
+  } catch (err) {
+    console.error('Erreur initialisation popup :', err);
+  }
+
+  const persistCurrentSettings = () => {
+    saveSettings({
+      geminiApiKey: apiKeyInput.value.trim(),
+      selectedModel: modelSelect.value,
+      customModelName: customModelInput.value.trim(),
+      prioritizeVisible: prioritizeVisibleCheckbox.checked,
+      autoFallback: autoFallbackCheckbox.checked,
+      targetLang: targetLangSelect.value,
+      characterGlossary: characterGlossaryInput.value.trim()
+    }).catch(err => console.error('Erreur sauvegarde réglages :', err));
+  };
+
+  modelSelect.addEventListener('change', () => {
+    if (modelSelect.value === 'custom') {
+      customModelInput.classList.remove('hidden');
+      customModelInput.focus();
+    } else {
+      customModelInput.classList.add('hidden');
+    }
+    persistCurrentSettings();
+  });
+
+  apiKeyInput.addEventListener('input', persistCurrentSettings);
+  customModelInput.addEventListener('input', persistCurrentSettings);
+  prioritizeVisibleCheckbox.addEventListener('change', persistCurrentSettings);
+  autoFallbackCheckbox.addEventListener('change', persistCurrentSettings);
+  targetLangSelect.addEventListener('change', persistCurrentSettings);
+  characterGlossaryInput.addEventListener('input', persistCurrentSettings);
+
+  toggleApiKeyBtn.addEventListener('click', () => {
+    const isPassword = apiKeyInput.type === 'password';
+    apiKeyInput.type = isPassword ? 'text' : 'password';
+    toggleApiKeyBtn.textContent = isPassword ? '🙈' : '👁️';
+  });
+
+  openSettingsBtn.addEventListener('click', () => {
+    ext.runtime.openOptionsPage();
+  });
+
+  // Activation / désactivation sauvegarde automatique sur ce site
+  saveSiteCheckbox.addEventListener('change', async () => {
+    if (!currentOrigin || !currentOriginPattern) return;
+
+    if (saveSiteCheckbox.checked) {
+      // Appel direct dans le handler pour préserver le user gesture sous Firefox
+      let granted = false;
+      try {
+        granted = await ext.permissions.request({ origins: [currentOriginPattern] });
+      } catch (err) {
+        console.error('Permission refusée / erreur :', err);
+        granted = false;
+      }
+
+      if (!granted) {
+        saveSiteCheckbox.checked = false;
+        showStatus(`Autorisation requise pour sauvegarder et restaurer sur ${currentHostSpan.textContent}.`, 'error');
+        return;
+      }
+
+      await setSiteSaved(currentOrigin, true);
+      await ext.runtime.sendMessage({ action: 'SYNC_CONTENT_SCRIPTS' }).catch(() => {});
+
+      if (activeTab?.id) {
+        const res = await ext.tabs.sendMessage(activeTab.id, { action: 'SAVE_CURRENT_TRANSLATION' }).catch(() => null);
+        if (res?.success && res.count > 0) {
+          showStatus(`Sauvegarde activée (${res.count} paragraphes enregistrés).`, 'success');
+        } else {
+          showStatus(`Sauvegarde automatique activée sur ${currentHostSpan.textContent}.`, 'success');
+        }
+      }
+      await refreshPageState();
+    } else {
+      await setSiteSaved(currentOrigin, false);
+      await ext.runtime.sendMessage({ action: 'SYNC_CONTENT_SCRIPTS' }).catch(() => {});
+      showStatus(`Sauvegarde automatique désactivée sur ${currentHostSpan.textContent}.`, 'info');
+    }
+  });
+
+  async function ensureContentScriptsInjected(tabId) {
+    try {
+      await ext.tabs.sendMessage(tabId, { action: 'GET_PAGE_STATE' });
+    } catch (_) {
+      await ext.scripting.executeScript({
+        target: { tabId },
+        files: CONTENT_SCRIPT_FILES
+      });
+    }
+  }
+
+  async function runTranslation(forceRetranslate = false) {
     hideStatus();
+
     const apiKey = apiKeyInput.value.trim();
     let model = modelSelect.value;
     if (model === 'custom') {
@@ -115,8 +305,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
     }
-    const targetLang = targetLangSelect.value;
-    const glossary = characterGlossaryInput.value.trim();
 
     if (!apiKey) {
       showStatus('Veuillez renseigner votre clé API Gemini.', 'error');
@@ -124,45 +312,59 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
+    // Demander la permission API en premier (user gesture Firefox) si manquante
+    if (!hasApiPermission) {
+      let granted = false;
+      try {
+        granted = await ext.permissions.request({ origins: [API_ORIGIN_PATTERN] });
+      } catch (_) {
+        granted = false;
+      }
+      if (!granted) {
+        showStatus("Permission d'accès à l'API Gemini refusée.", 'error');
+        return;
+      }
+      hasApiPermission = true;
+    }
+
+    const targetLang = targetLangSelect.value;
+    const glossary = characterGlossaryInput.value.trim();
+
     setLoading(true);
     showStatus('Initialisation et extraction du texte...', 'info');
 
     try {
-      // Obtenir l'onglet actif
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
       if (!tab || !tab.id) {
         throw new Error("Impossible d'accéder à l'onglet actif.");
       }
-
-      // Vérifier si l'URL est supportée
-      if (tab.url.startsWith('chrome://') || tab.url.startsWith('edge://') || tab.url.startsWith('about:')) {
-        throw new Error("L'extension ne peut pas s'exécuter sur les pages internes du navigateur.");
+      if (isRestrictedUrl(tab.url)) {
+        throw new Error("L'extension ne peut pas s'exécuter sur cette page.");
       }
 
-      // S'assurer que le content script est injecté (au cas où la page était déjà ouverte avant installation)
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ['content.js']
-      }).catch(() => {
-        // Déjà injecté ou géré par activeTab
-      });
+      activeTab = tab;
+      await ensureContentScriptsInjected(tab.id);
 
-      // Envoyer l'ordre de démarrage au Content Script
-      const response = await chrome.tabs.sendMessage(tab.id, {
+      const response = await ext.tabs.sendMessage(tab.id, {
         action: 'START_TRANSLATION',
         config: {
           apiKey,
           model,
           prioritizeVisible: prioritizeVisibleCheckbox.checked,
+          autoFallback: autoFallbackCheckbox.checked,
           targetLang,
-          glossary
+          glossary,
+          forceRetranslate
         }
       });
 
       if (response && response.success) {
-        showStatus(response.message || 'Traduction démarrée sur la page !', 'success');
+        showStatus(response.message || 'Traduction terminée !', 'success');
+        const lastStats = await getLastTranslationStats();
+        renderTokenStats(lastStats);
+        await refreshPageState();
       } else {
-        throw new Error(response?.error || 'Échec de démarrage de la traduction.');
+        throw new Error(response?.error || 'Échec de la traduction.');
       }
     } catch (err) {
       console.error(err);
@@ -170,5 +372,58 @@ document.addEventListener('DOMContentLoaded', async () => {
     } finally {
       setLoading(false);
     }
+  }
+
+  translateBtn.addEventListener('click', () => runTranslation(false));
+  retranslateBtn.addEventListener('click', () => runTranslation(true));
+
+  toggleOriginalBtn.addEventListener('click', async () => {
+    if (!activeTab?.id) return;
+    try {
+      const res = await ext.tabs.sendMessage(activeTab.id, { action: 'TOGGLE_ORIGINAL' });
+      if (res?.success) {
+        toggleOriginalBtn.textContent = res.showingOriginal ? 'Traduit' : 'Original';
+      }
+    } catch (err) {
+      showStatus(`Erreur : ${err.message}`, 'error');
+    }
+  });
+
+  async function handleExport(format) {
+    if (!activeTab?.id) return;
+    try {
+      await ensureContentScriptsInjected(activeTab.id);
+      const res = await ext.tabs.sendMessage(activeTab.id, { action: 'EXPORT_PAGE' });
+      if (!res?.success || !res.paragraphs?.length) {
+        throw new Error('Aucun contenu exportable trouvé sur cette page.');
+      }
+
+      const content = buildExportContent(res.title, res.url, res.paragraphs, format);
+      const mime = format === 'html' ? 'text/html;charset=utf-8' : 'text/plain;charset=utf-8';
+      const blob = new Blob([content], { type: mime });
+      const blobUrl = URL.createObjectURL(blob);
+
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `${sanitizeFilename(res.title)}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      showStatus(`Fichier ${format.toUpperCase()} téléchargé.`, 'success');
+    } catch (err) {
+      showStatus(`Erreur export : ${err.message}`, 'error');
+    }
+  }
+
+  exportTxtBtn.addEventListener('click', () => handleExport('txt'));
+  exportHtmlBtn.addEventListener('click', () => handleExport('html'));
+
+  clearPageCacheBtn.addEventListener('click', async () => {
+    if (!activeTab?.url) return;
+    await deletePageCache(activeTab.url);
+    showStatus('Cache de cette page supprimé.', 'info');
+    await refreshPageState();
   });
 });

@@ -28,27 +28,35 @@
 }
 
 body {
-  width: 380px;
+  width: 400px;
+  max-height: 600px;
   font-family: var(--font-family);
   background-color: var(--bg-primary);
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.4;
-  overflow: hidden;
+  overflow-y: auto;
   user-select: none;
 }
 
 .card {
-  padding: 16px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 11px;
 }
 
 /* Header */
 .header {
   border-bottom: 1px solid var(--border-color);
-  padding-bottom: 10px;
+  padding-bottom: 8px;
+}
+
+.header-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
 }
 
 .logo-title {
@@ -81,6 +89,24 @@ h1 {
   text-transform: uppercase;
 }
 
+.btn-icon-header {
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 4px 7px;
+  font-size: 14px;
+  line-height: 1;
+  transition: all 0.15s ease;
+}
+
+.btn-icon-header:hover {
+  color: var(--text-primary);
+  border-color: var(--border-focus);
+  background: var(--bg-surface);
+}
+
 .subtitle {
   font-size: 11px;
   color: var(--text-secondary);
@@ -91,7 +117,7 @@ h1 {
 .content {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .grid-2 {
@@ -103,7 +129,7 @@ h1 {
 .form-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 label {
@@ -142,7 +168,7 @@ textarea {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
-  padding: 7px 10px;
+  padding: 7px 9px;
   font-size: 12px;
   font-family: inherit;
   transition: all 0.2s ease;
@@ -187,25 +213,23 @@ textarea:focus {
 
 textarea {
   resize: vertical;
-  min-height: 70px;
+  min-height: 60px;
   line-height: 1.4;
   font-size: 11.5px;
 }
 
-.helper-text {
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-/* Checkbox */
-.checkbox-group {
-  margin-top: 2px;
-  margin-bottom: 2px;
+/* Checkboxes */
+.checkbox-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0;
 }
 
 .checkbox-label {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
   cursor: pointer;
   color: var(--text-primary);
@@ -214,17 +238,34 @@ textarea {
   user-select: none;
 }
 
+.checkbox-label.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.checkbox-label strong {
+  color: #c7d2fe;
+  font-weight: 600;
+  max-width: 195px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
+
 .checkbox-label input[type="checkbox"] {
   width: 15px;
   height: 15px;
   accent-color: var(--accent-color);
   cursor: pointer;
   border-radius: 4px;
+  flex-shrink: 0;
 }
 
 /* Button & Action */
 .action-container {
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 .btn-primary {
@@ -258,6 +299,53 @@ textarea {
 .btn-primary:disabled {
   opacity: 0.65;
   cursor: not-allowed;
+}
+
+/* Secondary actions bar */
+.secondary-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto auto auto;
+  gap: 6px;
+}
+
+.btn-secondary {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--border-focus);
+  background-color: var(--bg-surface);
+}
+
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  border-color: var(--danger);
+  background-color: var(--danger-bg);
+  color: #fca5a5;
+}
+
+/* Token stats */
+.token-stats {
+  font-size: 11px;
+  color: var(--text-secondary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+  text-align: center;
 }
 
 /* Spinner */
@@ -307,7 +395,7 @@ textarea {
   font-size: 10px;
   color: var(--text-muted);
   border-top: 1px solid var(--border-color);
-  padding-top: 8px;
+  padding-top: 7px;
 }
 
 /* Utilities */

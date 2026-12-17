@@ -1,93 +1,207 @@
 /**
  * Novel Translator AI - content.js
- * Extrait le texte des chapitres de novels, gère la progression et remplace le texte in-place
+ * Extrait le texte des chapitres, restaure le cache par site, gère le chunking dynamique et l'export
  */
 
 (() => {
-  // Évite la ré-injection multiple
   if (window.__novelTranslatorInjected) return;
   window.__novelTranslatorInjected = true;
 
-  let bannerElement = null;
-  let isTranslating = false;
+  const { ext, getOrigin } = globalThis.NTCompat;
+  const { normalizeModelId, getModelProfile } = globalThis.NTModels;
+  const {
+    hashText,
+    isTranslatable,
+    estimateTokens,
+    buildSystemInstruction,
+    deduplicateTexts,
+    buildDynamicChunks
+  } = globalThis.NTText;
+  const {
+    isSiteSaved,
+    getPageCache,
+    savePageCache,
+    deletePageCache,
+    saveLastTranslationStats
+  } = globalThis.NTStorage;
 
-  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  let bannerElement = null;
+  let bannerTimer = null;
+  let isTranslating = false;
+  let showingOriginal = false;
+
+  ext.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (!request || !request.action) return false;
+
     if (request.action === 'START_TRANSLATION') {
       if (isTranslating) {
         sendResponse({ success: false, error: 'Une traduction est déjà en cours sur cette page.' });
         return false;
       }
-      
+
       startPageTranslation(request.config)
-        .then(() => sendResponse({ success: true, message: 'Traduction terminée avec succès !' }))
+        .then(result => sendResponse({ success: true, ...result }))
         .catch(err => {
           console.error('[Novel Translator]', err);
           updateBanner(`❌ Erreur : ${err.message}`, true);
           sendResponse({ success: false, error: err.message });
         });
-
-      return true; // Asynchrone
+      return true;
     }
+
+    if (request.action === 'GET_PAGE_STATE') {
+      getPageState()
+        .then(state => sendResponse({ success: true, ...state }))
+        .catch(err => sendResponse({ success: false, error: err.message }));
+      return true;
+    }
+
+    if (request.action === 'TOGGLE_ORIGINAL') {
+      const result = toggleOriginalView();
+      sendResponse({ success: true, ...result });
+      return false;
+    }
+
+    if (request.action === 'SAVE_CURRENT_TRANSLATION') {
+      saveCurrentDomTranslations()
+        .then(count => sendResponse({ success: true, count }))
+        .catch(err => sendResponse({ success: false, error: err.message }));
+      return true;
+    }
+
+    if (request.action === 'EXPORT_PAGE') {
+      const elements = detectNovelContentElements();
+      const paragraphs = elements
+        .map(el => el.dataset.novelTranslatedText || el.innerText.trim())
+        .filter(Boolean);
+      sendResponse({
+        success: true,
+        title: document.title || 'Chapitre traduit',
+        url: location.href,
+        paragraphs
+      });
+      return false;
+    }
+
+    return false;
   });
 
-  /**
-   * Retourne le profil du modèle (Taille optimale de chunk et limite de requêtes/min sécurisée)
-   */
-  function getModelProfile(modelName) {
-    const m = (modelName || '').toLowerCase();
-
-    // Modèles avec 500 RPD / 15 RPM
-    if (m.includes('3.5-flash-lite') || m.includes('3.1-flash-lite')) {
-      return {
-        chunkSize: 20,       // Gros chunks de 20 paragraphes (~1.5k à 2.5k tokens)
-        maxRequestsPerMin: 14 // 14 req/min pour garder une marge de sécurité stricte sous les 15 RPM
-      };
+  function applyTranslationToElement(el, translatedText) {
+    if (el.dataset.originalNovelHtml === undefined) {
+      el.dataset.originalNovelHtml = el.innerHTML;
     }
-
-    // Modèles Flash standards avec 20 RPD / 5 RPM (gemini-3.7-flash, gemini-3.6-flash, gemini-3.5-flash, etc.)
-    if (m.includes('3.7-flash') || m.includes('3.6-flash') || m.includes('3.5-flash') || m.includes('3-flash')) {
-      return {
-        chunkSize: 35,       // Très gros chunks pour rentabiliser le quota journalier très restreint (20 req/jour)
-        maxRequestsPerMin: 4  // 4 req/min sous la limite de 5 RPM
-      };
+    if (el.dataset.originalNovelText === undefined) {
+      el.dataset.originalNovelText = el.innerText.trim();
     }
+    el.dataset.novelTranslatedText = translatedText;
+    el.dataset.novelTranslated = 'true';
+    if (!showingOriginal) {
+      el.innerText = translatedText;
+    }
+  }
 
-    // Autres / Custom par défaut
+  function clearElementTranslationState(el) {
+    if (el.dataset.originalNovelHtml !== undefined) {
+      el.innerHTML = el.dataset.originalNovelHtml;
+    }
+    delete el.dataset.novelTranslated;
+    delete el.dataset.novelTranslatedText;
+    delete el.dataset.originalNovelHtml;
+    delete el.dataset.originalNovelText;
+  }
+
+  async function getPageState() {
+    const elements = detectNovelContentElements();
+    const translatedCount = elements.filter(el => el.dataset.novelTranslated === 'true').length;
+    const cache = await getPageCache(location.href).catch(() => null);
     return {
-      chunkSize: 18,
-      maxRequestsPerMin: 8
+      isTranslating,
+      total: elements.length,
+      translatedCount,
+      showingOriginal,
+      hasCache: Boolean(cache && Object.keys(cache).length > 0)
     };
   }
 
-  // Historique des timestamps de requêtes pour le sliding window rate limiting
-  const requestTimestamps = [];
+  function toggleOriginalView() {
+    const elements = detectNovelContentElements().filter(el => el.dataset.novelTranslated === 'true');
+    if (elements.length === 0) {
+      return { showingOriginal: false, count: 0 };
+    }
 
-  /**
-   * Attend si le quota RPM (requests per minute) risque d'être dépassé
-   */
-  async function enforceRateLimit(maxRPM) {
-    const ONE_MINUTE = 60 * 1000;
-    while (true) {
-      const now = Date.now();
-      // Nettoyer les requêtes de plus d'une minute
-      while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= ONE_MINUTE) {
-        requestTimestamps.shift();
+    showingOriginal = !showingOriginal;
+    for (const el of elements) {
+      if (showingOriginal) {
+        if (el.dataset.originalNovelHtml !== undefined) {
+          el.innerHTML = el.dataset.originalNovelHtml;
+        }
+      } else if (el.dataset.novelTranslatedText) {
+        el.innerText = el.dataset.novelTranslatedText;
       }
+    }
 
-      if (requestTimestamps.length < maxRPM) {
-        requestTimestamps.push(now);
-        break;
-      }
+    updateBanner(
+      showingOriginal ? '👁️ Affichage du texte original' : '📖 Affichage de la traduction',
+      false,
+      2000
+    );
 
-      // Calculer le temps d'attente jusqu'à ce que la plus ancienne requête expire
-      const oldestReq = requestTimestamps[0];
-      const waitTimeMs = Math.max(1000, ONE_MINUTE - (now - oldestReq) + 500);
-      
-      const waitSeconds = Math.ceil(waitTimeMs / 1000);
-      for (let s = waitSeconds; s > 0; s--) {
-        updateBanner(`⏳ Limite RPM : pause de sécurité (${s}s avant la prochaine requête)...`);
-        await new Promise(r => setTimeout(r, 1000));
+    return { showingOriginal, count: elements.length };
+  }
+
+  async function saveCurrentDomTranslations() {
+    const origin = getOrigin(location.href);
+    if (!origin) return 0;
+
+    const elements = detectNovelContentElements().filter(
+      el => el.dataset.novelTranslated === 'true' && el.dataset.originalNovelText && el.dataset.novelTranslatedText
+    );
+    if (elements.length === 0) return 0;
+
+    const entries = {};
+    for (const el of elements) {
+      entries[hashText(el.dataset.originalNovelText)] = el.dataset.novelTranslatedText;
+    }
+
+    await savePageCache(
+      location.href,
+      {
+        origin,
+        title: document.title || location.href,
+        targetLang: '',
+        model: ''
+      },
+      entries
+    );
+
+    return Object.keys(entries).length;
+  }
+
+  async function autoRestoreIfSaved() {
+    const origin = getOrigin(location.href);
+    if (!origin) return;
+
+    const saved = await isSiteSaved(origin);
+    if (!saved) return;
+
+    const cache = await getPageCache(location.href);
+    if (!cache) return;
+
+    const elements = detectNovelContentElements();
+    let restored = 0;
+
+    for (const el of elements) {
+      if (el.dataset.novelTranslated === 'true') continue;
+      const originalText = el.innerText.trim();
+      const key = hashText(originalText);
+      if (cache[key]) {
+        applyTranslationToElement(el, cache[key]);
+        restored++;
       }
+    }
+
+    if (restored > 0) {
+      updateBanner(`💾 Traduction restaurée (${restored} paragraphes)`, false, 3500);
     }
   }
 
@@ -96,10 +210,10 @@
    */
   async function startPageTranslation(config) {
     isTranslating = true;
+    showingOriginal = false;
     showBanner('Analyse de la page et détection du contenu...');
 
     const elements = detectNovelContentElements();
-
     if (!elements || elements.length === 0) {
       isTranslating = false;
       removeBanner();
@@ -107,127 +221,203 @@
     }
 
     const totalElements = elements.length;
+    const origin = getOrigin(location.href);
+    const siteSaved = origin ? await isSiteSaved(origin) : false;
 
-    // Filtrer les éléments qui n'ont pas encore été traduits avec succès
-    let pendingElements = elements.filter(el => !el.dataset.novelTranslated);
-    const alreadyTranslatedCount = totalElements - pendingElements.length;
-
-    if (pendingElements.length === 0) {
-      isTranslating = false;
-      updateBanner(`✅ Tous les paragraphes (${totalElements}) sont déjà traduits !`, false, 4000);
-      return;
+    if (config.forceRetranslate) {
+      await deletePageCache(location.href);
+      for (const el of elements) {
+        clearElementTranslationState(el);
+      }
     }
 
-    // Si l'option "priorité visible" est activée, réordonner les paragraphes à traduire
-    if (config.prioritizeVisible) {
-      pendingElements = sortElementsByViewportPriority(pendingElements);
-    }
-
-    if (alreadyTranslatedCount > 0) {
-      updateBanner(`Reprise : ${alreadyTranslatedCount}/${totalElements} déjà traduits. Suite en cours...`);
-    }
-
-    // Déterminer la taille de chunk et le rate limit selon le modèle
-    const profile = getModelProfile(config.model);
-    const CHUNK_SIZE = profile.chunkSize;
-    const MAX_RPM = profile.maxRequestsPerMin;
-
-    const chunks = [];
-    for (let i = 0; i < pendingElements.length; i += CHUNK_SIZE) {
-      chunks.push(pendingElements.slice(i, i + CHUNK_SIZE));
-    }
-
-    let processedCount = alreadyTranslatedCount;
-
-    for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
-      const currentChunk = chunks[chunkIndex];
-      const textsToTranslate = currentChunk.map(el => el.innerText.trim());
-
-      updateBanner(
-        `Traduction en cours : ${processedCount}/${totalElements} paragraphes (${Math.round((processedCount / totalElements) * 100)}%)...`
-      );
-
-      // Met en surbrillance subtile les éléments en cours de traitement
-      currentChunk.forEach(el => {
-        if (!el.dataset.originalNovelText) {
-          el.dataset.originalNovelText = el.innerHTML;
-        }
-        el.style.transition = 'opacity 0.3s ease';
-        el.style.opacity = '0.4';
-      });
-
-      // Gestion du Rate Limiter préventif
-      await enforceRateLimit(MAX_RPM);
-
-      let success = false;
-      let attempts = 0;
-      const MAX_ATTEMPTS = 3;
-
-      while (!success && attempts < MAX_ATTEMPTS) {
-        attempts++;
-        try {
-          const response = await chrome.runtime.sendMessage({
-            action: 'TRANSLATE_CHUNKS',
-            payload: {
-              paragraphs: textsToTranslate,
-              apiKey: config.apiKey,
-              model: config.model,
-              targetLang: config.targetLang,
-              glossary: config.glossary
-            }
-          });
-
-          if (!response || !response.success) {
-            const errMsg = response?.error || 'Erreur inconnue.';
-            
-            // Si c'est un 429 Too Many Requests / Quota minute, temporiser automatiquement au lieu de planter
-            if (errMsg.includes('429') || errMsg.toLowerCase().includes('quota') || errMsg.toLowerCase().includes('rate limit')) {
-              if (attempts < MAX_ATTEMPTS) {
-                for (let s = 30; s > 0; s--) {
-                  updateBanner(`⏳ Quota minute atteint. Reprise automatique dans ${s}s...`);
-                  await new Promise(r => setTimeout(r, 1000));
-                }
-                continue; // Réessayer ce même lot
-              }
-            }
-            throw new Error(errMsg);
-          }
-
-          const translatedParagraphs = response.translatedParagraphs;
-
-          // Remplacement in-place et marquage comme traduit
-          currentChunk.forEach((el, idx) => {
-            const translatedText = translatedParagraphs[idx];
-            if (translatedText && translatedText.length > 0) {
-              el.innerText = translatedText;
-              el.dataset.novelTranslated = 'true';
-            }
-            el.style.opacity = '1';
-          });
-
-          processedCount += currentChunk.length;
-          success = true;
-        } catch (err) {
-          if (attempts >= MAX_ATTEMPTS) {
-            currentChunk.forEach(el => {
-              el.style.opacity = '1';
-            });
-            isTranslating = false;
-            throw err;
+    let cachedCount = 0;
+    if (siteSaved && !config.forceRetranslate) {
+      const cache = await getPageCache(location.href);
+      if (cache) {
+        for (const el of elements) {
+          if (el.dataset.novelTranslated === 'true') continue;
+          const key = hashText(el.innerText.trim());
+          if (cache[key]) {
+            applyTranslationToElement(el, cache[key]);
+            cachedCount++;
           }
         }
       }
     }
 
+    let pendingElements = elements.filter(el => el.dataset.novelTranslated !== 'true');
+    const alreadyTranslatedCount = totalElements - pendingElements.length;
+
+    if (pendingElements.length === 0) {
+      isTranslating = false;
+      updateBanner(
+        cachedCount > 0
+          ? `💾 Tous les paragraphes (${totalElements}) restaurés depuis le cache !`
+          : `✅ Tous les paragraphes (${totalElements}) sont déjà traduits !`,
+        false,
+        4000
+      );
+      return {
+        message: `Page déjà traduite (${totalElements} paragraphes).`,
+        totalElements,
+        cachedCount
+      };
+    }
+
+    if (config.prioritizeVisible) {
+      pendingElements = sortElementsByViewportPriority(pendingElements);
+    }
+
+    if (alreadyTranslatedCount > 0) {
+      updateBanner(`Reprise : ${alreadyTranslatedCount}/${totalElements} déjà prêts. Suite en cours...`);
+    }
+
+    const items = pendingElements.map(el => {
+      const text = el.innerText.trim();
+      return { el, text, hash: hashText(text) };
+    });
+
+    const { unique, groups } = deduplicateTexts(items);
+    const dedupSaved = pendingElements.length - unique.length;
+
+    let activeModel = normalizeModelId(config.model);
+    let remaining = [...unique];
+    let processedCount = alreadyTranslatedCount;
+    const totals = {
+      promptTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0
+    };
+
+    const baseTokens = estimateTokens(buildSystemInstruction(config.targetLang, config.glossary));
+
+    while (remaining.length > 0) {
+      const profile = getModelProfile(activeModel);
+      const [currentChunk] = buildDynamicChunks(remaining, profile, baseTokens);
+      if (!currentChunk || currentChunk.length === 0) break;
+
+      const chunkElements = [];
+      for (const item of currentChunk) {
+        const groupEls = groups.get(item.hash) || [];
+        for (const el of groupEls) {
+          if (el.dataset.originalNovelHtml === undefined) {
+            el.dataset.originalNovelHtml = el.innerHTML;
+          }
+          if (el.dataset.originalNovelText === undefined) {
+            el.dataset.originalNovelText = el.innerText.trim();
+          }
+          el.style.transition = 'opacity 0.3s ease';
+          el.style.opacity = '0.4';
+          chunkElements.push(el);
+        }
+      }
+
+      const pct = Math.round((processedCount / totalElements) * 100);
+      updateBanner(`Traduction (${profile.label}) : ${processedCount}/${totalElements} (${pct}%)...`);
+
+      const response = await ext.runtime.sendMessage({
+        action: 'TRANSLATE_CHUNKS',
+        payload: {
+          paragraphs: currentChunk.map(item => item.text),
+          apiKey: config.apiKey,
+          model: activeModel,
+          targetLang: config.targetLang,
+          glossary: config.glossary,
+          autoFallback: Boolean(config.autoFallback)
+        }
+      });
+
+      if (response && response.code === 'FALLBACK_RECHUNK') {
+        chunkElements.forEach(el => { el.style.opacity = '1'; });
+        activeModel = response.nextModel;
+        updateBanner(`🔄 Bascule vers ${getModelProfile(activeModel).label}...`);
+        continue;
+      }
+
+      if (!response || !response.success) {
+        chunkElements.forEach(el => { el.style.opacity = '1'; });
+        isTranslating = false;
+        throw new Error(response?.error || 'Erreur inconnue.');
+      }
+
+      if (response.usedModel && response.usedModel !== activeModel) {
+        activeModel = response.usedModel;
+        updateBanner(`🔄 Bascule automatique vers ${getModelProfile(activeModel).label}...`);
+      }
+
+      if (response.usageMetadata) {
+        totals.promptTokens += Number(response.usageMetadata.promptTokenCount || 0);
+        totals.outputTokens += Number(response.usageMetadata.candidatesTokenCount || 0);
+        totals.thinkingTokens += Number(response.usageMetadata.thoughtsTokenCount || 0);
+      }
+
+      const translatedParagraphs = response.translatedParagraphs || [];
+      const newCacheEntries = {};
+
+      currentChunk.forEach((item, idx) => {
+        const translatedText = translatedParagraphs[idx];
+        const groupEls = groups.get(item.hash) || [];
+
+        if (translatedText && translatedText.length > 0) {
+          for (const el of groupEls) {
+            applyTranslationToElement(el, translatedText);
+            el.style.opacity = '1';
+          }
+          newCacheEntries[item.hash] = translatedText;
+        } else {
+          for (const el of groupEls) {
+            el.style.opacity = '1';
+          }
+        }
+        processedCount += groupEls.length;
+      });
+
+      if (siteSaved && origin && Object.keys(newCacheEntries).length > 0) {
+        await savePageCache(
+          location.href,
+          {
+            origin,
+            title: document.title || location.href,
+            targetLang: config.targetLang,
+            model: activeModel
+          },
+          newCacheEntries
+        );
+      }
+
+      remaining = remaining.slice(currentChunk.length);
+    }
+
+    await saveLastTranslationStats({
+      url: location.href,
+      model: activeModel,
+      promptTokens: totals.promptTokens,
+      outputTokens: totals.outputTokens,
+      thinkingTokens: totals.thinkingTokens,
+      cachedCount,
+      translatedCount: pendingElements.length,
+      dedupSaved,
+      timestamp: Date.now()
+    });
+
     isTranslating = false;
-    updateBanner(`✅ Traduction terminée (${totalElements} paragraphes) !`, false, 4000);
+    const savedNote = siteSaved ? ' · sauvegardée' : '';
+    updateBanner(`✅ Traduction terminée (${totalElements} paragraphes${savedNote}) !`, false, 4000);
+
+    return {
+      message: `Traduction terminée (${totalElements} paragraphes) !`,
+      totalElements,
+      cachedCount,
+      model: activeModel,
+      ...totals
+    };
   }
 
   /**
    * Sélecteur intelligent pour cibler le conteneur du novel
    */
   function detectNovelContentElements() {
-    // Sélecteurs courants sur les sites de webnovel / webfiction (Wuxiaworld, RoyalRoad, ReadNovelFull, Scribblehub, etc.)
     const commonSelectors = [
       '#chapter-content p',
       '.chapter-content p',
@@ -253,7 +443,6 @@
       }
     }
 
-    // Fallback : recherche de tous les <p> significatifs de la page
     const allP = Array.from(document.querySelectorAll('p'))
       .filter(el => isValidParagraph(el));
 
@@ -261,34 +450,18 @@
       return allP;
     }
 
-    // Fallback 2 : divs textuels denses dans un conteneur principal
-    const textDivs = Array.from(document.querySelectorAll('div'))
-      .filter(el => {
-        return el.children.length === 0 && el.innerText.trim().length > 80 && !isExcluded(el);
-      });
-
-    return textDivs;
+    return Array.from(document.querySelectorAll('div'))
+      .filter(el => el.children.length === 0 && isValidParagraph(el) && el.innerText.trim().length > 80);
   }
 
-  /**
-   * Filtre pour exclure les menus, publicités, footers et scripts
-   */
   function isValidParagraph(el) {
     if (!el || isExcluded(el)) return false;
-    const text = el.innerText.trim();
-    // Exclure les paragraphes trop courts (ex: boutons de navigation "Next Chapter") ou vides
-    return text.length > 5;
+    return isTranslatable(el.innerText.trim());
   }
 
-  /**
-   * Trie les éléments afin de traduire en premier :
-   * 1. Ce qui est actuellement visible dans le viewport
-   * 2. Ce qui est situé juste après (sens de lecture naturel vers le bas)
-   * 3. Ce qui est situé au-dessus (déjà scrollé)
-   */
   function sortElementsByViewportPriority(elements) {
     const windowHeight = window.innerHeight || document.documentElement.clientHeight;
-    
+
     return [...elements].sort((a, b) => {
       const rectA = a.getBoundingClientRect();
       const rectB = b.getBoundingClientRect();
@@ -296,23 +469,16 @@
       const isAVisible = rectA.bottom > 0 && rectA.top < windowHeight;
       const isBVisible = rectB.bottom > 0 && rectB.top < windowHeight;
 
-      // 1. Les éléments visibles passent en premier
       if (isAVisible && !isBVisible) return -1;
       if (!isAVisible && isBVisible) return 1;
+      if (isAVisible && isBVisible) return rectA.top - rectB.top;
 
-      // 2. Si les deux sont visibles, préserver l'ordre d'apparition vertical
-      if (isAVisible && isBVisible) {
-        return rectA.top - rectB.top;
-      }
-
-      // 3. Si aucun n'est visible : privilégier ceux qui sont sous le viewport (suite logique de lecture)
       const isABelow = rectA.top >= windowHeight;
       const isBBelow = rectB.top >= windowHeight;
 
       if (isABelow && !isBBelow) return -1;
       if (!isABelow && isBBelow) return 1;
 
-      // 4. Ordre naturel
       return rectA.top - rectB.top;
     });
   }
@@ -324,10 +490,12 @@
     return style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0';
   }
 
-  /**
-   * Bannière d'état flottante discrète en haut à droite
-   */
   function showBanner(message) {
+    if (bannerTimer) {
+      clearTimeout(bannerTimer);
+      bannerTimer = null;
+    }
+
     if (!bannerElement) {
       bannerElement = document.createElement('div');
       bannerElement.id = 'novel-translator-banner';
@@ -358,8 +526,18 @@
   }
 
   function updateBanner(message, isError = false, autoDismissDelay = null) {
-    if (!bannerElement) showBanner(message);
-    bannerElement.textContent = message;
+    if (bannerTimer) {
+      clearTimeout(bannerTimer);
+      bannerTimer = null;
+    }
+
+    if (!bannerElement) {
+      showBanner(message);
+    } else {
+      bannerElement.textContent = message;
+      bannerElement.style.opacity = '1';
+      bannerElement.style.transform = 'translateY(0)';
+    }
 
     if (isError) {
       bannerElement.style.backgroundColor = '#7f1d1d';
@@ -372,22 +550,31 @@
     }
 
     if (autoDismissDelay) {
-      setTimeout(() => {
+      bannerTimer = setTimeout(() => {
         removeBanner();
       }, autoDismissDelay);
     }
   }
 
   function removeBanner() {
+    if (bannerTimer) {
+      clearTimeout(bannerTimer);
+      bannerTimer = null;
+    }
     if (bannerElement) {
-      bannerElement.style.opacity = '0';
-      bannerElement.style.transform = 'translateY(-10px)';
+      const target = bannerElement;
+      target.style.opacity = '0';
+      target.style.transform = 'translateY(-10px)';
       setTimeout(() => {
-        if (bannerElement && bannerElement.parentNode) {
-          bannerElement.parentNode.removeChild(bannerElement);
+        if (target && target.parentNode) {
+          target.parentNode.removeChild(target);
+        }
+        if (bannerElement === target) {
           bannerElement = null;
         }
       }, 300);
     }
   }
+
+  autoRestoreIfSaved().catch(err => console.error('[Novel Translator] autoRestore:', err));
 })();

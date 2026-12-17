@@ -1,15 +1,20 @@
 {
   "manifest_version": 3,
   "name": "Novel Translator AI - Anti-Misgendering",
-  "version": "1.0.0",
-  "description": "Traducteur de webfictions et webnovels propulsé par l'API Gemini avec respect strict du genre des personnages via glossaire contextuel.",
+  "version": "2.0.0",
+  "description": "Traducteur de webfictions et webnovels propulsé par l'API Gemini/Gemma avec respect strict du genre via glossaire, optimisation de tokens et sauvegarde locale par site.",
   "permissions": [
     "activeTab",
     "storage",
-    "scripting"
+    "scripting",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "https://generativelanguage.googleapis.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ],
   "action": {
     "default_popup": "popup.html",
@@ -20,8 +25,9 @@
       "128": "icons/icon128.png"
     }
   },
-  "background": {
-    "service_worker": "background.js"
+  "options_ui": {
+    "page": "settings.html",
+    "open_in_tab": true
   },
   "icons": {
     "16": "icons/icon16.png",
